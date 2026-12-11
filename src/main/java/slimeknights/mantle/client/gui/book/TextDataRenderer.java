@@ -184,6 +184,31 @@ public class TextDataRenderer {
     return s.replace("$\0(", "$(").replace(")\0$", ")$");
   }
 
+  /**
+   * Gets the width of a text as the book wraps it, see {@link #getDrawnCharWidth(FontRenderer, char)}
+   * @param text  Text to measure
+   * @param fr    Font renderer used to draw the text
+   * @return Width of the text in units, without scale
+   */
+  public static float getDrawnWidth(String text, FontRenderer fr) {
+    float width = 0;
+    boolean bold = false;
+    for(int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if(c == '\u00a7') {
+        if(i + 1 < text.length()) {
+          bold = isBoldAfter(bold, text.charAt(++i));
+        }
+      } else {
+        width += getDrawnCharWidth(fr, c);
+        if(bold) {
+          width += 1;
+        }
+      }
+    }
+    return width;
+  }
+
   public static String[] cropStringBySize(String s, String modifiers, int width, int height, FontRenderer fr, float scale) {
     return cropStringBySize(s, modifiers, width, height, width, fr, scale);
   }
@@ -428,6 +453,26 @@ public class TextDataRenderer {
       markerCount = 0;
       drawer.draw((hasMarker ? "" : colorCode) + styles + c, posX, hasMarker ? markerColor : color, dropShadow);
       posX += getGlyphAdvance(c) + (bold ? 1 : 0);
+    }
+  }
+
+  /**
+   * Draws a text at a position, with the character positions used by {@link #getDrawnWidth(String, FontRenderer)}
+   * @param font        Font renderer used to draw the text
+   * @param text        Text to draw, with its format codes
+   * @param x           X position of the text
+   * @param y           Y position of the text
+   * @param color       Color of the text
+   * @param dropShadow  Whether to draw the shadow
+   */
+  public static void drawString(FontRenderer font, String text, float x, float y, int color, boolean dropShadow) {
+    if(glyphSizes != null && font.getUnicodeFlag()) {
+      GlStateManager.pushMatrix();
+      GlStateManager.translate(x, y, 0);
+      drawGlyphs(font, text, color, dropShadow);
+      GlStateManager.popMatrix();
+    } else {
+      font.drawString(text, x, y, color, dropShadow);
     }
   }
 
