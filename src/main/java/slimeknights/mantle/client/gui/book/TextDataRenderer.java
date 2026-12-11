@@ -201,7 +201,6 @@ public class TextDataRenderer {
 
         s = s.substring(0, i).trim() + "\r" + s.substring(i + (i == oldI ? 0 : 1)).trim();
 
-        i++;
         curWidth = 0;
         curHeight += fr.FONT_HEIGHT * scale;
 
