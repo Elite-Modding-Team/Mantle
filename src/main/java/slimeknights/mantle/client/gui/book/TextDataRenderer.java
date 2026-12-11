@@ -183,12 +183,58 @@ public class TextDataRenderer {
     return cropStringBySize(s, modifiers, width, height, width, fr, scale);
   }
 
+  /**
+   * Gets whether bold is active after a format code: the bold code turns it on, a color or the reset code turns it off
+   * @param bold  Bold state before the code
+   * @param code  Character after the section sign
+   * @return Bold state after the code
+   */
+  private static boolean isBoldAfter(boolean bold, char code) {
+    char lower = Character.toLowerCase(code);
+    if(lower == 'l') {
+      return true;
+    }
+    if("kmno".indexOf(lower) >= 0) {
+      return bold;
+    }
+    return false;
+  }
+
+  /**
+   * Gets whether bold is active after a string of format codes
+   * @param codes  String of format codes, such as the modifiers of a text
+   * @param bold   Bold state before the codes
+   * @return Bold state after the codes
+   */
+  private static boolean isBoldAfterCodes(String codes, boolean bold) {
+    for(int i = 0; i + 1 < codes.length(); i++) {
+      if(codes.charAt(i) == '\u00a7') {
+        bold = isBoldAfter(bold, codes.charAt(++i));
+      }
+    }
+    return bold;
+  }
+
   public static String[] cropStringBySize(String s, String modifiers, int width, int height, int firstWidth, FontRenderer fr, float scale) {
     int curWidth = 0;
     int curHeight = (int) (fr.FONT_HEIGHT * scale);
+    boolean baseBold = isBoldAfterCodes(modifiers, false);
+    boolean bold = baseBold;
 
     for(int i = 0; i < s.length(); i++) {
-      curWidth += fr.getStringWidth(modifiers + Character.toString(s.charAt(i))) * scale;
+      float charWidth = 0;
+      char c = s.charAt(i);
+      if(c == '\u00a7') {
+        if(i + 1 < s.length()) {
+          bold = isBoldAfter(bold, s.charAt(i + 1));
+        }
+      } else if(i == 0 || s.charAt(i - 1) != '\u00a7') {
+        charWidth = Math.max(0, fr.getCharWidth(c));
+        if(bold) {
+          charWidth += 1;
+        }
+      }
+      curWidth += charWidth * scale;
 
       if(s.charAt(i) == '\n' || (curHeight == (int) (fr.FONT_HEIGHT * scale) && curWidth > firstWidth) || (curHeight != (int) (fr.FONT_HEIGHT * scale) && curWidth > width)) {
         int oldI = i;
@@ -202,6 +248,7 @@ public class TextDataRenderer {
         s = s.substring(0, i).trim() + "\r" + s.substring(i + (i == oldI ? 0 : 1)).trim();
 
         curWidth = 0;
+        bold = baseBold;
         curHeight += fr.FONT_HEIGHT * scale;
 
         if(curHeight >= height) {
