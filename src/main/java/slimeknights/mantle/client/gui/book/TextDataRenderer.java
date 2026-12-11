@@ -192,6 +192,19 @@ public class TextDataRenderer {
   private static final ResourceLocation GLYPH_SIZES = new ResourceLocation("minecraft", "font/glyph_sizes.bin");
   /** Glyph widths table, null if it could not be loaded */
   private static byte[] glyphSizes = null;
+  /** Range of the color markers written by CustomFontColor, three characters each holding a red, green or blue value */
+  private static final char COLOR_MARKER_START = '\ue700';
+  private static final char COLOR_MARKER_END = '\ue7ff';
+
+  /**
+   * Checks if a character is part of a color marker
+   * @param c  Character to check
+   * @return True if the character is a color marker
+   */
+  private static boolean isColorMarker(char c) {
+    return c >= COLOR_MARKER_START && c <= COLOR_MARKER_END;
+  }
+
   /**
    * Loads the glyph widths table from the active resources, called on each resource reload
    * @param manager  Resource manager to read the table from
@@ -327,8 +340,95 @@ public class TextDataRenderer {
     GlStateManager.pushMatrix();
     GlStateManager.translate(x, y, 0);
     GlStateManager.scale(scale, scale, 1F);
-    font.drawString(text, 0, 0, color, dropShadow);
+    if(glyphSizes != null && font.getUnicodeFlag()) {
+      drawGlyphs(font, text, color, dropShadow);
+    } else {
+      font.drawString(text, 0, 0, color, dropShadow);
+    }
     GlStateManager.popMatrix();
+  }
+
+  /**
+   * Draws a part of a Unicode text, see {@link #drawGlyphs(FontRenderer, String, int, boolean, GlyphDrawer)}
+   */
+  @FunctionalInterface
+  public interface GlyphDrawer {
+    void draw(String text, int x, int color, boolean dropShadow);
+  }
+
+  /**
+   * Checks if a font renderer draws Unicode text with the glyph widths, see {@link #drawString(FontRenderer, String, float, float, int, boolean)}
+   * @param font  Font renderer used to draw the text
+   * @return True if the text is drawn one character at a time
+   */
+  public static boolean canDrawGlyphs(FontRenderer font) {
+    return glyphSizes != null && font.getUnicodeFlag();
+  }
+
+  private static void drawGlyphs(FontRenderer font, String text, int color, boolean dropShadow) {
+    drawGlyphs(font, text, color, dropShadow, (part, x, partColor, shadow) -> font.drawString(part, x, 0, partColor, shadow));
+  }
+
+  /**
+   * Draws a Unicode text one character at a time, each one at the whole unit position used by {@link #getGlyphAdvance(char)}.
+   * Drawing the whole text at once lets some font renderers keep the fraction of each advance, which moves the letters away from the layout.
+   * Color markers are not drawn, the color they set is passed to each character instead, as each draw call starts from the default color.
+   * @param font        Font renderer used to draw the text
+   * @param text        Text to draw, with its format codes
+   * @param color       Default color of the text
+   * @param dropShadow  Whether to draw the shadow
+   * @param drawer      Draws each part of the text at its position
+   */
+  public static void drawGlyphs(FontRenderer font, String text, int color, boolean dropShadow, GlyphDrawer drawer) {
+    String colorCode = "";
+    StringBuilder styles = new StringBuilder();
+    boolean hasMarker = false;
+    int markerColor = 0;
+    int markerCount = 0;
+    int markerRed = 0;
+    int markerGreen = 0;
+    boolean bold = false;
+    int posX = 0;
+    for(int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if(c == '\u00a7') {
+        if(i + 1 < text.length()) {
+          char code = Character.toLowerCase(text.charAt(++i));
+          if("klmno".indexOf(code) >= 0) {
+            styles.append('\u00a7').append(code);
+          } else {
+            styles.setLength(0);
+            colorCode = "";
+            hasMarker = false;
+            if(code != 'r') {
+              colorCode = "\u00a7" + (Character.digit(code, 16) >= 0 ? code : 'f');
+            }
+          }
+          bold = isBoldAfter(bold, code);
+        }
+        continue;
+      }
+      if(isColorMarker(c)) {
+        if(bold) {
+          posX += 1;
+        }
+        int value = c & 0xFF;
+        if(markerCount == 0) {
+          markerRed = value;
+        } else if(markerCount == 1) {
+          markerGreen = value;
+        } else {
+          markerColor = 0xFF000000 | markerRed << 16 | markerGreen << 8 | value;
+          hasMarker = true;
+          colorCode = "";
+        }
+        markerCount = (markerCount + 1) % 3;
+        continue;
+      }
+      markerCount = 0;
+      drawer.draw((hasMarker ? "" : colorCode) + styles + c, posX, hasMarker ? markerColor : color, dropShadow);
+      posX += getGlyphAdvance(c) + (bold ? 1 : 0);
+    }
   }
 
   private static void drawGradientRect(int left, int top, int right, int bottom, int startColor, int endColor) {
