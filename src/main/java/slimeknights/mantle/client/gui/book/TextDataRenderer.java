@@ -1,13 +1,16 @@
 package slimeknights.mantle.client.gui.book;
 
 import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.resources.I18n;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.TextFormatting;
+import org.apache.commons.io.IOUtils;
 import net.minecraftforge.fml.client.config.GuiUtils;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -16,6 +19,8 @@ import slimeknights.mantle.Mantle;
 import slimeknights.mantle.client.book.data.element.TextData;
 
 import javax.annotation.Nonnull;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -183,6 +188,58 @@ public class TextDataRenderer {
     return cropStringBySize(s, modifiers, width, height, width, fr, scale);
   }
 
+  /** Location of the glyph widths table of the default font */
+  private static final ResourceLocation GLYPH_SIZES = new ResourceLocation("minecraft", "font/glyph_sizes.bin");
+  /** Glyph widths table, null if it could not be loaded */
+  private static byte[] glyphSizes = null;
+  /**
+   * Loads the glyph widths table from the active resources, called on each resource reload
+   * @param manager  Resource manager to read the table from
+   */
+  public static void loadGlyphSizes(IResourceManager manager) {
+    glyphSizes = null;
+    try(InputStream stream = manager.getResource(GLYPH_SIZES).getInputStream()) {
+      byte[] bytes = IOUtils.toByteArray(stream);
+      if(bytes.length == 65536) {
+        glyphSizes = bytes;
+      }
+    } catch(IOException e) {
+      Mantle.logger.error("[Books] [TextDataRenderer] Could not load the glyph widths table, book text may wrap past the page edge.", e);
+    }
+  }
+
+  /**
+   * Gets the width of a character as the book draws it, see {@link #getGlyphAdvance(char)}
+   * @param fr  Font renderer used to draw the text
+   * @param c   Character to measure, format codes must be skipped by the caller
+   * @return Width of the character in units
+   */
+  private static float getDrawnCharWidth(FontRenderer fr, char c) {
+    if(glyphSizes == null || !fr.getUnicodeFlag()) {
+      return Math.max(0, fr.getCharWidth(c));
+    }
+    return getGlyphAdvance(c);
+  }
+
+  /**
+   * Gets the advance of a character in whole units, as the vanilla Unicode font renderer moves from one character to the next.
+   * Drawing and layout both use these units, so the text does not depend on the font renderer used to draw it.
+   * @param c  Character to measure
+   * @return Advance of the character in whole units
+   */
+  private static int getGlyphAdvance(char c) {
+    if(c == ' ' || c == 160) {
+      return 4;
+    }
+    int size = glyphSizes[c] & 0xFF;
+    if(size == 0) {
+      return 0;
+    }
+    int start = size >>> 4;
+    int end = (size & 15) + 1;
+    return (int) ((end - start) / 2f + 1);
+  }
+
   /**
    * Gets whether bold is active after a format code: the bold code turns it on, a color or the reset code turns it off
    * @param bold  Bold state before the code
@@ -229,7 +286,7 @@ public class TextDataRenderer {
           bold = isBoldAfter(bold, s.charAt(i + 1));
         }
       } else if(i == 0 || s.charAt(i - 1) != '\u00a7') {
-        charWidth = Math.max(0, fr.getCharWidth(c));
+        charWidth = getDrawnCharWidth(fr, c);
         if(bold) {
           charWidth += 1;
         }

@@ -7,6 +7,7 @@ import net.minecraftforge.common.MinecraftForge;
 import java.awt.print.Book;
 
 import slimeknights.mantle.client.book.BookLoader;
+import slimeknights.mantle.client.gui.book.TextDataRenderer;
 import slimeknights.mantle.common.CommonProxy;
 
 public class ClientProxy extends CommonProxy {
@@ -21,11 +22,13 @@ public class ClientProxy extends CommonProxy {
     @Override
     public void init() {
         bookLoader.onResourceManagerReload(Minecraft.getMinecraft().getResourceManager());
+        TextDataRenderer.loadGlyphSizes(Minecraft.getMinecraft().getResourceManager());
     }
 
     @Override
     public void postInit() {
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager()).registerReloadListener(bookLoader);
+        ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager()).registerReloadListener(TextDataRenderer::loadGlyphSizes);
         MinecraftForge.EVENT_BUS.register(new ExtraHeartRenderHandler());
     }
 }
