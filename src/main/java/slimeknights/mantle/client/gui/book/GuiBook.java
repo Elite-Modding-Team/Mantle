@@ -123,6 +123,7 @@ public class GuiBook extends GuiScreen {
     return height / 2 - PAGE_HEIGHT_UNSCALED / 2 + PAGE_PADDING_TOP + PAGE_MARGIN;
   }
 
+
   protected int getMouseX(boolean rightSide) {
     return (int) ((Mouse.getX() * this.width / this.mc.displayWidth - leftOffset(rightSide)) / PAGE_SCALE);
   }
@@ -197,19 +198,22 @@ public class GuiBook extends GuiScreen {
 
         GlStateManager.pushMatrix();
 
-        float scale = fontRenderer.getStringWidth(book.appearance.title) <= 67 ? 2.5F : 2F;
+        // whole width, as getStringWidth returns, so the centring rounds down
+        int titleWidth = (int) TextDataRenderer.getDrawnWidth(book.appearance.title, fontRenderer);
+        float scale = titleWidth <= 67 ? 2.5F : 2F;
 
         GlStateManager.scale(scale, scale, 1F);
-        fontRenderer.drawString(book.appearance.title, (width / 2) / scale + 3 - fontRenderer
-                                                                                     .getStringWidth(book.appearance.title) / 2, (height / 2 - fontRenderer.FONT_HEIGHT / 2) / scale - 4, 0xAE8000, true);
+        TextDataRenderer.drawString(fontRenderer, book.appearance.title, (width / 2) / scale + 3 - titleWidth / 2,
+                                    (height / 2 - fontRenderer.FONT_HEIGHT / 2) / scale - 4, 0xAE8000, true);
         GlStateManager.popMatrix();
       }
 
       if(!book.appearance.subtitle.isEmpty()) {
         GlStateManager.pushMatrix();
+        int subtitleWidth = (int) TextDataRenderer.getDrawnWidth(book.appearance.subtitle, fontRenderer);
         GlStateManager.scale(1.5F, 1.5F, 1F);
-        fontRenderer.drawString(book.appearance.subtitle, (width / 2) / 1.5F + 7 - fontRenderer
-                                                                                       .getStringWidth(book.appearance.subtitle) / 2, (height / 2 + 100 - fontRenderer.FONT_HEIGHT * 2) / 1.5F, 0xAE8000, true);
+        TextDataRenderer.drawString(fontRenderer, book.appearance.subtitle, (width / 2) / 1.5F + 7 - subtitleWidth / 2,
+                                    (height / 2 + 100 - fontRenderer.FONT_HEIGHT * 2) / 1.5F, 0xAE8000, true);
         GlStateManager.popMatrix();
       }
     } else {

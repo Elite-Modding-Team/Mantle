@@ -1,13 +1,16 @@
 package slimeknights.mantle.client.gui.book;
 
 import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.resources.I18n;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.TextFormatting;
+import org.apache.commons.io.IOUtils;
 import net.minecraftforge.fml.client.config.GuiUtils;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -16,6 +19,8 @@ import slimeknights.mantle.Mantle;
 import slimeknights.mantle.client.book.data.element.TextData;
 
 import javax.annotation.Nonnull;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -179,16 +184,152 @@ public class TextDataRenderer {
     return s.replace("$\0(", "$(").replace(")\0$", ")$");
   }
 
+  /**
+   * Gets the width of a text as the book wraps it, see {@link #getDrawnCharWidth(FontRenderer, char)}
+   * @param text  Text to measure
+   * @param fr    Font renderer used to draw the text
+   * @return Width of the text in units, without scale
+   */
+  public static float getDrawnWidth(String text, FontRenderer fr) {
+    float width = 0;
+    boolean bold = false;
+    for(int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if(c == '\u00a7') {
+        if(i + 1 < text.length()) {
+          bold = isBoldAfter(bold, text.charAt(++i));
+        }
+      } else {
+        width += getDrawnCharWidth(fr, c);
+        if(bold) {
+          width += 1;
+        }
+      }
+    }
+    return width;
+  }
+
   public static String[] cropStringBySize(String s, String modifiers, int width, int height, FontRenderer fr, float scale) {
     return cropStringBySize(s, modifiers, width, height, width, fr, scale);
+  }
+
+  /** Location of the glyph widths table of the default font */
+  private static final ResourceLocation GLYPH_SIZES = new ResourceLocation("minecraft", "font/glyph_sizes.bin");
+  /** Glyph widths table, null if it could not be loaded */
+  private static byte[] glyphSizes = null;
+  /** Range of the color markers written by CustomFontColor, three characters each holding a red, green or blue value */
+  private static final char COLOR_MARKER_START = '\ue700';
+  private static final char COLOR_MARKER_END = '\ue7ff';
+
+  /**
+   * Checks if a character is part of a color marker
+   * @param c  Character to check
+   * @return True if the character is a color marker
+   */
+  private static boolean isColorMarker(char c) {
+    return c >= COLOR_MARKER_START && c <= COLOR_MARKER_END;
+  }
+
+  /**
+   * Loads the glyph widths table from the active resources, called on each resource reload
+   * @param manager  Resource manager to read the table from
+   */
+  public static void loadGlyphSizes(IResourceManager manager) {
+    glyphSizes = null;
+    try(InputStream stream = manager.getResource(GLYPH_SIZES).getInputStream()) {
+      byte[] bytes = IOUtils.toByteArray(stream);
+      if(bytes.length == 65536) {
+        glyphSizes = bytes;
+      }
+    } catch(IOException e) {
+      Mantle.logger.error("[Books] [TextDataRenderer] Could not load the glyph widths table, book text may wrap past the page edge.", e);
+    }
+  }
+
+  /**
+   * Gets the width of a character as the book draws it, see {@link #getGlyphAdvance(char)}
+   * @param fr  Font renderer used to draw the text
+   * @param c   Character to measure, format codes must be skipped by the caller
+   * @return Width of the character in units
+   */
+  private static float getDrawnCharWidth(FontRenderer fr, char c) {
+    if(glyphSizes == null || !fr.getUnicodeFlag()) {
+      return Math.max(0, fr.getCharWidth(c));
+    }
+    return getGlyphAdvance(c);
+  }
+
+  /**
+   * Gets the advance of a character in whole units, as the vanilla Unicode font renderer moves from one character to the next.
+   * Drawing and layout both use these units, so the text does not depend on the font renderer used to draw it.
+   * @param c  Character to measure
+   * @return Advance of the character in whole units
+   */
+  private static int getGlyphAdvance(char c) {
+    if(c == ' ' || c == 160) {
+      return 4;
+    }
+    int size = glyphSizes[c] & 0xFF;
+    if(size == 0) {
+      return 0;
+    }
+    int start = size >>> 4;
+    int end = (size & 15) + 1;
+    return (int) ((end - start) / 2f + 1);
+  }
+
+  /**
+   * Gets whether bold is active after a format code: the bold code turns it on, a color or the reset code turns it off
+   * @param bold  Bold state before the code
+   * @param code  Character after the section sign
+   * @return Bold state after the code
+   */
+  private static boolean isBoldAfter(boolean bold, char code) {
+    char lower = Character.toLowerCase(code);
+    if(lower == 'l') {
+      return true;
+    }
+    if("kmno".indexOf(lower) >= 0) {
+      return bold;
+    }
+    return false;
+  }
+
+  /**
+   * Gets whether bold is active after a string of format codes
+   * @param codes  String of format codes, such as the modifiers of a text
+   * @param bold   Bold state before the codes
+   * @return Bold state after the codes
+   */
+  private static boolean isBoldAfterCodes(String codes, boolean bold) {
+    for(int i = 0; i + 1 < codes.length(); i++) {
+      if(codes.charAt(i) == '\u00a7') {
+        bold = isBoldAfter(bold, codes.charAt(++i));
+      }
+    }
+    return bold;
   }
 
   public static String[] cropStringBySize(String s, String modifiers, int width, int height, int firstWidth, FontRenderer fr, float scale) {
     int curWidth = 0;
     int curHeight = (int) (fr.FONT_HEIGHT * scale);
+    boolean baseBold = isBoldAfterCodes(modifiers, false);
+    boolean bold = baseBold;
 
     for(int i = 0; i < s.length(); i++) {
-      curWidth += fr.getStringWidth(modifiers + Character.toString(s.charAt(i))) * scale;
+      float charWidth = 0;
+      char c = s.charAt(i);
+      if(c == '\u00a7') {
+        if(i + 1 < s.length()) {
+          bold = isBoldAfter(bold, s.charAt(i + 1));
+        }
+      } else if(i == 0 || s.charAt(i - 1) != '\u00a7') {
+        charWidth = getDrawnCharWidth(fr, c);
+        if(bold) {
+          charWidth += 1;
+        }
+      }
+      curWidth += charWidth * scale;
 
       if(s.charAt(i) == '\n' || (curHeight == (int) (fr.FONT_HEIGHT * scale) && curWidth > firstWidth) || (curHeight != (int) (fr.FONT_HEIGHT * scale) && curWidth > width)) {
         int oldI = i;
@@ -201,8 +342,8 @@ public class TextDataRenderer {
 
         s = s.substring(0, i).trim() + "\r" + s.substring(i + (i == oldI ? 0 : 1)).trim();
 
-        i++;
         curWidth = 0;
+        bold = baseBold;
         curHeight += fr.FONT_HEIGHT * scale;
 
         if(curHeight >= height) {
@@ -224,8 +365,115 @@ public class TextDataRenderer {
     GlStateManager.pushMatrix();
     GlStateManager.translate(x, y, 0);
     GlStateManager.scale(scale, scale, 1F);
-    font.drawString(text, 0, 0, color, dropShadow);
+    if(glyphSizes != null && font.getUnicodeFlag()) {
+      drawGlyphs(font, text, color, dropShadow);
+    } else {
+      font.drawString(text, 0, 0, color, dropShadow);
+    }
     GlStateManager.popMatrix();
+  }
+
+  /**
+   * Draws a part of a Unicode text, see {@link #drawGlyphs(FontRenderer, String, int, boolean, GlyphDrawer)}
+   */
+  @FunctionalInterface
+  public interface GlyphDrawer {
+    void draw(String text, int x, int color, boolean dropShadow);
+  }
+
+  /**
+   * Checks if a font renderer draws Unicode text with the glyph widths, see {@link #drawString(FontRenderer, String, float, float, int, boolean)}
+   * @param font  Font renderer used to draw the text
+   * @return True if the text is drawn one character at a time
+   */
+  public static boolean canDrawGlyphs(FontRenderer font) {
+    return glyphSizes != null && font.getUnicodeFlag();
+  }
+
+  private static void drawGlyphs(FontRenderer font, String text, int color, boolean dropShadow) {
+    drawGlyphs(font, text, color, dropShadow, (part, x, partColor, shadow) -> font.drawString(part, x, 0, partColor, shadow));
+  }
+
+  /**
+   * Draws a Unicode text one character at a time, each one at the whole unit position used by {@link #getGlyphAdvance(char)}.
+   * Drawing the whole text at once lets some font renderers keep the fraction of each advance, which moves the letters away from the layout.
+   * Color markers are not drawn, the color they set is passed to each character instead, as each draw call starts from the default color.
+   * @param font        Font renderer used to draw the text
+   * @param text        Text to draw, with its format codes
+   * @param color       Default color of the text
+   * @param dropShadow  Whether to draw the shadow
+   * @param drawer      Draws each part of the text at its position
+   */
+  public static void drawGlyphs(FontRenderer font, String text, int color, boolean dropShadow, GlyphDrawer drawer) {
+    String colorCode = "";
+    StringBuilder styles = new StringBuilder();
+    boolean hasMarker = false;
+    int markerColor = 0;
+    int markerCount = 0;
+    int markerRed = 0;
+    int markerGreen = 0;
+    boolean bold = false;
+    int posX = 0;
+    for(int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if(c == '\u00a7') {
+        if(i + 1 < text.length()) {
+          char code = Character.toLowerCase(text.charAt(++i));
+          if("klmno".indexOf(code) >= 0) {
+            styles.append('\u00a7').append(code);
+          } else {
+            styles.setLength(0);
+            colorCode = "";
+            hasMarker = false;
+            if(code != 'r') {
+              colorCode = "\u00a7" + (Character.digit(code, 16) >= 0 ? code : 'f');
+            }
+          }
+          bold = isBoldAfter(bold, code);
+        }
+        continue;
+      }
+      if(isColorMarker(c)) {
+        if(bold) {
+          posX += 1;
+        }
+        int value = c & 0xFF;
+        if(markerCount == 0) {
+          markerRed = value;
+        } else if(markerCount == 1) {
+          markerGreen = value;
+        } else {
+          markerColor = 0xFF000000 | markerRed << 16 | markerGreen << 8 | value;
+          hasMarker = true;
+          colorCode = "";
+        }
+        markerCount = (markerCount + 1) % 3;
+        continue;
+      }
+      markerCount = 0;
+      drawer.draw((hasMarker ? "" : colorCode) + styles + c, posX, hasMarker ? markerColor : color, dropShadow);
+      posX += getGlyphAdvance(c) + (bold ? 1 : 0);
+    }
+  }
+
+  /**
+   * Draws a text at a position, with the character positions used by {@link #getDrawnWidth(String, FontRenderer)}
+   * @param font        Font renderer used to draw the text
+   * @param text        Text to draw, with its format codes
+   * @param x           X position of the text
+   * @param y           Y position of the text
+   * @param color       Color of the text
+   * @param dropShadow  Whether to draw the shadow
+   */
+  public static void drawString(FontRenderer font, String text, float x, float y, int color, boolean dropShadow) {
+    if(glyphSizes != null && font.getUnicodeFlag()) {
+      GlStateManager.pushMatrix();
+      GlStateManager.translate(x, y, 0);
+      drawGlyphs(font, text, color, dropShadow);
+      GlStateManager.popMatrix();
+    } else {
+      font.drawString(text, x, y, color, dropShadow);
+    }
   }
 
   private static void drawGradientRect(int left, int top, int right, int bottom, int startColor, int endColor) {
